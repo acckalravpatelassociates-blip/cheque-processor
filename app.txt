@@ -1,0 +1,55 @@
+import streamlit as st
+import pandas as pd
+import pytesseract
+from PIL import Image
+import io
+
+st.set_page_config(page_title="Cheque Digitizer", layout="wide")
+
+def extract_cheque_details(text):
+    lines = [line.strip() for line in text.split('\n') if line.strip()]
+    cheque_data = {"Cheque Number": "Not Found", "Pay To": "Not Found", "For/Memo": "Not Found", "Raw Text": text}
+
+    # Find Cheque Number (digits 3-6 long)
+    for item in lines[:5]:
+        clean_item = ''.join(filter(str.isdigit, item))
+        if 3 <= len(clean_item) <= 6:
+            cheque_data["Cheque Number"] = clean_item
+            break
+
+    # Find Pay To
+    for i, line in enumerate(lines):
+        if "pay to" in line.lower() or "order of" in line.lower():
+            parts = line.split("order of")[-1].strip()
+            if len(parts) > 3: cheque_data["Pay To"] = parts
+            elif i + 1 < len(lines): cheque_data["Pay To"] = lines[i+1]
+            break
+
+    # Find For/Memo
+    for i, line in enumerate(lines):
+        if line.lower().startswith("for") or line.lower().startswith("memo"):
+            content = line[3:].strip()
+            if len(content) > 2: cheque_data["For/Memo"] = content
+            elif i + 1 < len(lines): cheque_data["For/Memo"] = lines[i+1]
+
+    return cheque_data
+
+st.title("🏦 Cheque Batch Processor")
+uploaded_files = st.file_uploader("Upload Cheques", type=['png', 'jpg', 'jpeg'], accept_multiple_files=True)
+
+if uploaded_files and st.button("Start Processing"):
+    all_records = []
+    for f in uploaded_files:
+        img = Image.open(f)
+        text = pytesseract.image_to_string(img)
+        data = extract_cheque_details(text)
+        data["Filename"] = f.name
+        all_records.append(data)
+        
+    df = pd.DataFrame(all_records)
+    st.dataframe(df)
+    
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine='openpyxl') as writer:
+        df.to_excel(writer, index=False)
+    st.download_button("Download Excel", output.getvalue(), "cheques.xlsx")
